@@ -1,0 +1,43 @@
+.app {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-header {
+  background: #fff;
+  padding: 20px;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+}
+
+.app-header h1 {
+  margin-bottom: 20px;
+  color: #333;
+}
+
+.app-nav {
+  display: flex;
+  gap: 10px;
+}
+
+.app-nav button {
+  padding: 10px 20px;
+  border: none;
+  background: #f0f0f0;
+  border-radius: 4px;
+  transition: all 0.3s;
+}
+
+.app-nav button.active {
+  background: #007bff;
+  color: white;
+}
+
+.app-nav button:hover {
+  opacity: 0.8;
+}
+
+.app-main {
+  flex: 1;
+  padding: 20px;
+}
