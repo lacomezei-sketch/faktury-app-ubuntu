@@ -42,11 +42,15 @@ KONSTANTNY_SYMBOL_PATTERN = r'(?:Konštantný symbol|KS|Const\.?\s*Symbol):?\s*(
 # Dátumy (SK formát: DD.MM.YYYY alebo D.M.YYYY)
 DATE_PATTERN = r'(\d{1,2})\.(\d{1,2})\.(\d{4})'
 
+# Anglický formát dátumov: "October 26, 2025" alebo "Oct 26, 2025"
+DATE_PATTERN_EN = r'(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\s+(\d{1,2}),?\s+(\d{4})'
+
 # Dátum vyhotovenia
 DATUM_VYHOTOVENIA_PATTERNS = [
     r'(?:Dátum vyhotovenia|Dátum vystavenia|Vystavené|Issued|Date):?\s*' + DATE_PATTERN,
     r'(?:Datum vystaveni|Datum vyhotoveni):?\s*' + DATE_PATTERN,
     r'(?:Deň vyhotovenia):?\s*' + DATE_PATTERN,  # HKK MOTO format
+    r'(?:Date of issue):?\s+' + DATE_PATTERN_EN,  # Anglický formát
 ]
 
 # Dátum splatnosti
@@ -54,6 +58,7 @@ DATUM_SPLATNOSTI_PATTERNS = [
     r'(?:Dátum splatnosti|Splatnosť|Due date|Due):?\s*' + DATE_PATTERN,
     r'(?:Datum splatnosti):?\s*' + DATE_PATTERN,
     r'(?:Deň splatnosti):?\s*' + DATE_PATTERN,  # HKK MOTO format
+    r'(?:Date due):?\s+' + DATE_PATTERN_EN,  # Anglický formát
 ]
 
 # Dátum dodania
@@ -61,6 +66,7 @@ DATUM_DODANIA_PATTERNS = [
     r'(?:Dátum dodania|Dátum dodávky|Dodané|Delivered|Delivery date):?\s*' + DATE_PATTERN,
     r'(?:Datum dodani|DUZP):?\s*' + DATE_PATTERN,
     r'(?:Dodanie tovaru/služby):?\s*' + DATE_PATTERN,  # HKK MOTO format
+    r'(?:Delivery date):?\s+' + DATE_PATTERN_EN,  # Anglický formát
 ]
 
 # Sumy (s € alebo bez, s medzerou alebo bez)

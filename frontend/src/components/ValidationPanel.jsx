@@ -12,7 +12,7 @@ const formatNumber = (value) => {
   return isNaN(num) ? '' : num.toFixed(2);
 };
 
-// Pomocná funkcia na konverziu slovenského dátumu na ISO formát (YYYY-MM-DD)
+// Pomocná funkcia na konverziu slovenského a anglického dátumu na ISO formát (YYYY-MM-DD)
 const parseDate = (dateString) => {
   if (!dateString || typeof dateString !== 'string') return dateString;
 
@@ -22,6 +22,36 @@ const parseDate = (dateString) => {
   // Už je v ISO formáte? (YYYY-MM-DD)
   if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) {
     return cleaned;
+  }
+
+  // Mapovanie anglických názvov mesiacov na čísla
+  const monthNames = {
+    'january': '01', 'jan': '01',
+    'february': '02', 'feb': '02',
+    'march': '03', 'mar': '03',
+    'april': '04', 'apr': '04',
+    'may': '05',
+    'june': '06', 'jun': '06',
+    'july': '07', 'jul': '07',
+    'august': '08', 'aug': '08',
+    'september': '09', 'sep': '09', 'sept': '09',
+    'october': '10', 'oct': '10',
+    'november': '11', 'nov': '11',
+    'december': '12', 'dec': '12'
+  };
+
+  // Anglický formát: "October 26, 2025" alebo "Oct 26, 2025"
+  const englishPattern = /^([a-zA-Z]+)\s+(\d{1,2}),?\s+(\d{4})$/;
+  const englishMatch = cleaned.match(englishPattern);
+  if (englishMatch) {
+    const monthName = englishMatch[1].toLowerCase();
+    const day = englishMatch[2].padStart(2, '0');
+    const year = englishMatch[3];
+    const month = monthNames[monthName];
+
+    if (month) {
+      return `${year}-${month}-${day}`;
+    }
   }
 
   // Slovenské formáty: DD.MM.YYYY, DD. MM. YYYY, DD/MM/YYYY, DD-MM-YYYY
@@ -56,6 +86,12 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
   const [partnerSearchResults, setPartnerSearchResults] = useState([]);
   const [showPartnerDropdown, setShowPartnerDropdown] = useState(false);
   const [partnerSearchField, setPartnerSearchField] = useState(null);
+  const [partnerAvailableFields, setPartnerAvailableFields] = useState({
+    ico: true,
+    dic: true,
+    ic_dph: true,
+    iban: true
+  }); // Ktoré polia má partner v Oracle DB vyplnené
   const [formData, setFormData] = useState({
     supplier_name: '',
     ico: '',
@@ -96,16 +132,33 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
 
       // Povinné polia
       const requiredFields = {
-        ico: 'IČO',
         invoice_number: 'Číslo faktúry',
         datum_vyhotovenia: 'Dátum vyhotovenia',
         datum_splatnosti: 'Dátum splatnosti',
       };
 
-      // Kontrola povinných polí
+      // Dynamické povinné polia (len ak ich má partner v Oracle DB)
+      const conditionalRequiredFields = {
+        ico: 'IČO',
+        dic: 'DIČ',
+        ic_dph: 'IČ DPH',
+        iban: 'IBAN'
+      };
+
+      // Kontrola vždy povinných polí
       for (const [field, label] of Object.entries(requiredFields)) {
         if (!formData[field] || formData[field].toString().trim() === '') {
           missingFields.push(label);
+        }
+      }
+
+      // Kontrola podmienene povinných polí (len ak ich má partner)
+      for (const [field, label] of Object.entries(conditionalRequiredFields)) {
+        if (partnerAvailableFields[field]) {
+          // Partner má toto pole → je povinné
+          if (!formData[field] || formData[field].toString().trim() === '') {
+            missingFields.push(label);
+          }
         }
       }
 
@@ -133,8 +186,8 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
         }
       }
 
-      // Validácia IČO (musí byť 8 číslic)
-      if (formData.ico && !/^\d{8}$/.test(formData.ico.trim())) {
+      // Validácia IČO (musí byť 8 číslic) - len ak má partner IČO
+      if (partnerAvailableFields.ico && formData.ico && !/^\d{8}$/.test(formData.ico.trim())) {
         warnings.push('IČO by malo mať 8 číslic');
       }
 
@@ -265,6 +318,19 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
       };
       setFormData(loadedData);
       setOriginalData(loadedData);
+
+      // Nastav, ktoré polia má partner dostupné (podľa načítaných údajov)
+      // Ak faktúra má údaj vyplnený → pole je enabled (partner ho má)
+      // Ak faktúra nemá údaj → pole je disabled (partner ho nemá v Oracle DB)
+      const availableFields = {
+        ico: !!(detail.ico && detail.ico.trim() !== ''),
+        dic: !!(detail.dic && detail.dic.trim() !== ''),
+        ic_dph: !!(detail.ic_dph && detail.ic_dph.trim() !== ''),
+        iban: !!(detail.iban && detail.iban.trim() !== '')
+      };
+      console.log('[DEBUG] Partner available fields:', availableFields);
+      console.log('[DEBUG] Detail data:', { ico: detail.ico, dic: detail.dic, ic_dph: detail.ic_dph, iban: detail.iban });
+      setPartnerAvailableFields(availableFields);
     } catch (error) {
       alert('Chyba pri načítavaní detailu: ' + error.message);
     } finally {
@@ -363,7 +429,16 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
     }
 
     try {
-      const response = await searchPartners(field, value.trim());
+      // Mapovanie frontend field names na backend field names
+      const fieldMapping = {
+        'supplier_name': 'name',
+        'ico': 'ico',
+        'dic': 'dic',
+        'ic_dph': 'ic_dph'
+      };
+
+      const backendField = fieldMapping[field] || field;
+      const response = await searchPartners(backendField, value.trim());
 
       if (response.status === 'success' && response.results.length > 0) {
         setPartnerSearchResults(response.results);
@@ -388,13 +463,22 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
 
   // Aplikuj vybraného partnera - autodoplnenie všetkých údajov
   const handleSelectPartner = async (partner) => {
+    // Nastav, ktoré polia má partner v Oracle DB vyplnené
+    setPartnerAvailableFields({
+      ico: partner.ico != null && partner.ico !== '',
+      dic: partner.dic != null && partner.dic !== '',
+      ic_dph: partner.ic_dph != null && partner.ic_dph !== '',
+      iban: partner.iban != null && partner.iban !== ''
+    });
+
     setFormData((prev) => ({
       ...prev,
       partner_id: partner.oracle_id,
       supplier_name: partner.name,
       ico: partner.ico || '',
       dic: partner.dic || '',
-      ic_dph: partner.ic_dph || ''
+      ic_dph: partner.ic_dph || '',
+      iban: partner.iban || ''
     }));
 
     setShowPartnerDropdown(false);
@@ -632,39 +716,42 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
             <h4>Dodávateľ</h4>
             <div className="form-grid">
               <div className="form-field">
-                <label>IČO * {activeField === 'ico' && <span className="active-field-indicator">✓ Aktívne</span>}</label>
+                <label>IČO {partnerAvailableFields.ico && '*'} {activeField === 'ico' && <span className="active-field-indicator">✓ Aktívne</span>}</label>
                 <input
                   type="text"
                   value={formData.ico}
                   onChange={(e) => handleInputChange('ico', e.target.value)}
                   onFocus={() => setActiveField('ico')}
                   onKeyPress={(e) => handleIdentifierKeyPress('ico', formData.ico, e)}
-                  className={`${activeField === 'ico' ? 'active-field' : ''} ${!formData.ico || formData.ico.trim() === '' ? 'empty-field' : ''}`}
-                  title="Vyplňte IČO a stlačte ENTER pre vyhľadanie v Oracle ERP"
+                  disabled={!partnerAvailableFields.ico}
+                  className={`${activeField === 'ico' ? 'active-field' : ''} ${partnerAvailableFields.ico && (!formData.ico || formData.ico.trim() === '') ? 'empty-field' : ''}`}
+                  title={partnerAvailableFields.ico ? "Vyplňte IČO a stlačte ENTER pre vyhľadanie v Oracle ERP" : "Partner nemá IČO v Oracle DB"}
                 />
               </div>
               <div className="form-field">
-                <label>DIČ {activeField === 'dic' && <span className="active-field-indicator">✓ Aktívne</span>}</label>
+                <label>DIČ {partnerAvailableFields.dic && '*'} {activeField === 'dic' && <span className="active-field-indicator">✓ Aktívne</span>}</label>
                 <input
                   type="text"
                   value={formData.dic}
                   onChange={(e) => handleInputChange('dic', e.target.value)}
                   onFocus={() => setActiveField('dic')}
                   onKeyPress={(e) => handleIdentifierKeyPress('dic', formData.dic, e)}
-                  className={`${activeField === 'dic' ? 'active-field' : ''} ${!formData.dic || formData.dic.trim() === '' ? 'empty-field' : ''}`}
-                  title="Vyplňte DIČ a stlačte ENTER pre vyhľadanie v Oracle ERP"
+                  disabled={!partnerAvailableFields.dic}
+                  className={`${activeField === 'dic' ? 'active-field' : ''} ${partnerAvailableFields.dic && (!formData.dic || formData.dic.trim() === '') ? 'empty-field' : ''}`}
+                  title={partnerAvailableFields.dic ? "Vyplňte DIČ a stlačte ENTER pre vyhľadanie v Oracle ERP" : "Partner nemá DIČ v Oracle DB"}
                 />
               </div>
               <div className="form-field">
-                <label>IČ DPH {activeField === 'ic_dph' && <span className="active-field-indicator">✓ Aktívne</span>}</label>
+                <label>IČ DPH {partnerAvailableFields.ic_dph && '*'} {activeField === 'ic_dph' && <span className="active-field-indicator">✓ Aktívne</span>}</label>
                 <input
                   type="text"
                   value={formData.ic_dph}
                   onChange={(e) => handleInputChange('ic_dph', e.target.value)}
                   onFocus={() => setActiveField('ic_dph')}
                   onKeyPress={(e) => handleIdentifierKeyPress('ic_dph', formData.ic_dph, e)}
-                  className={`${activeField === 'ic_dph' ? 'active-field' : ''} ${!formData.ic_dph || formData.ic_dph.trim() === '' ? 'empty-field' : ''}`}
-                  title="Vyplňte IČ DPH a stlačte ENTER pre vyhľadanie v Oracle ERP"
+                  disabled={!partnerAvailableFields.ic_dph}
+                  className={`${activeField === 'ic_dph' ? 'active-field' : ''} ${partnerAvailableFields.ic_dph && (!formData.ic_dph || formData.ic_dph.trim() === '') ? 'empty-field' : ''}`}
+                  title={partnerAvailableFields.ic_dph ? "Vyplňte IČ DPH a stlačte ENTER pre vyhľadanie v Oracle ERP" : "Partner nemá IČ DPH v Oracle DB"}
                 />
               </div>
               <div className="form-field full-width partner-search-field">
@@ -699,13 +786,15 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
                 )}
               </div>
               <div className="form-field full-width">
-                <label>IBAN {activeField === 'iban' && <span className="active-field-indicator">✓ Aktívne</span>}</label>
+                <label>IBAN {partnerAvailableFields.iban && '*'} {activeField === 'iban' && <span className="active-field-indicator">✓ Aktívne</span>}</label>
                 <input
                   type="text"
                   value={formData.iban}
                   onChange={(e) => handleInputChange('iban', e.target.value)}
                   onFocus={() => setActiveField('iban')}
-                  className={`${activeField === 'iban' ? 'active-field' : ''} ${!formData.iban || formData.iban.trim() === '' ? 'empty-field' : ''}`}
+                  disabled={!partnerAvailableFields.iban}
+                  className={`${activeField === 'iban' ? 'active-field' : ''} ${partnerAvailableFields.iban && (!formData.iban || formData.iban.trim() === '') ? 'empty-field' : ''}`}
+                  title={partnerAvailableFields.iban ? "IBAN dodávateľa" : "Partner nemá IBAN v Oracle DB"}
                 />
               </div>
             </div>

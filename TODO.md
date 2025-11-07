@@ -1,3 +1,7 @@
+Tlačidlo Odmietnuť zmeniť na vymazať faktúru, pre prípady duplicitného nahratia, faktúra nám nepatrí apodobne
+preveriť, či viacnásobne spustené procesy frontend a beckend nie sú spôsobené tým, že sa nedohlasuje z Web UI
+
+
 # TODO List - Faktúry App
 
 Prioritizovaný zoznam úloh pre projekt spracovania faktúr.
@@ -224,7 +228,8 @@ Prioritizovaný zoznam úloh pre projekt spracovania faktúr.
 6. Zlepšiť UX
 
 ### Týždeň 3+:
-7-10. Podľa potrieb a času
+7-10. Podľa potrieb a času 
+
 
 ---
 
