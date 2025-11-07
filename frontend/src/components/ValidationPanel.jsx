@@ -1,9 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { getFakturyDetail, updateFaktury, validateFaktury, extractFakturyData, applyTemplate, searchPartners } from '../api/client';
+import { getFakturyDetail, updateFaktury, validateFaktury, applyTemplate, searchPartners } from '../api/client';
 import DPHTable from './DPHTable';
 import PageReorder from './PageReorder';
 import PDFSelector from './PDFSelector';
 import './ValidationPanel.css';
+
+// Pomocná funkcia na formátovanie číselných hodnôt na 2 desatinné miesta
+const formatNumber = (value) => {
+  if (!value && value !== 0) return '';
+  const num = parseFloat(value);
+  return isNaN(num) ? '' : num.toFixed(2);
+};
 
 // Pomocná funkcia na konverziu slovenského dátumu na ISO formát (YYYY-MM-DD)
 const parseDate = (dateString) => {
@@ -93,8 +100,6 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
         invoice_number: 'Číslo faktúry',
         datum_vyhotovenia: 'Dátum vyhotovenia',
         datum_splatnosti: 'Dátum splatnosti',
-        suma_bez_dph: 'Suma bez DPH',
-        suma_s_dph: 'Suma s DPH',
       };
 
       // Kontrola povinných polí
@@ -217,6 +222,30 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
       };
 
       // Populate form - konvertuj dátumy na ISO formát
+      const dphRozpisConverted = convertDphRozpis(detail.dph_rozpis);
+
+      // DÔLEŽITÉ: Automaticky prepočítaj suma_dph z každého základu
+      // (Ak backend extrahoval len základ, suma sa môže nezhodovať)
+      const VAT_RATES = [0, 5, 19, 23];
+      VAT_RATES.forEach(rate => {
+        if (dphRozpisConverted[rate] && dphRozpisConverted[rate].zaklad_dph) {
+          const zaklad = parseFloat(dphRozpisConverted[rate].zaklad_dph) || 0;
+          // Prepočítaj suma_dph zo základu a sadzby
+          dphRozpisConverted[rate].suma_dph = parseFloat((zaklad * rate / 100).toFixed(2));
+        }
+      });
+
+      // Prepočítaj celkové sumy z DPH rozpisu (automatické polia)
+      const totalDph = Object.values(dphRozpisConverted).reduce(
+        (sum, item) => sum + (parseFloat(item.suma_dph) || 0),
+        0
+      );
+      const totalBezDph = Object.values(dphRozpisConverted).reduce(
+        (sum, item) => sum + (parseFloat(item.zaklad_dph) || 0),
+        0
+      );
+      const totalSDph = totalBezDph + totalDph;
+
       const loadedData = {
         supplier_name: detail.supplier_name || '',
         ico: detail.ico || '',
@@ -228,10 +257,11 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
         datum_vyhotovenia: parseDate(detail.datum_vyhotovenia || ''),
         datum_splatnosti: parseDate(detail.datum_splatnosti || ''),
         datum_dodania: parseDate(detail.datum_dodania || ''),
-        suma_bez_dph: detail.suma_bez_dph || '',
-        suma_s_dph: detail.suma_s_dph || '',
-        suma_dph_total: detail.suma_dph_total || '',
-        dph_rozpis: convertDphRozpis(detail.dph_rozpis),
+        dph_rozpis: dphRozpisConverted,
+        // Automaticky vypočítané polia z DPH rozpisu
+        suma_dph_total: totalDph.toFixed(2),
+        suma_bez_dph: totalBezDph.toFixed(2),
+        suma_s_dph: totalSDph.toFixed(2),
       };
       setFormData(loadedData);
       setOriginalData(loadedData);
@@ -239,19 +269,6 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
       alert('Chyba pri načítavaní detailu: ' + error.message);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleExtract = async () => {
-    try {
-      setExtracting(true);
-      await extractFakturyData(faktura.id);
-      alert('Extrahovanie dokončené!');
-      await loadFakturyDetail();
-    } catch (error) {
-      alert('Chyba pri extrahovaní: ' + (error.response?.data?.message || error.message));
-    } finally {
-      setExtracting(false);
     }
   };
 
@@ -315,15 +332,26 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
     }
 
     // Recalculate suma_dph_total z object formátu
-    const total = Object.values(dphRozpis).reduce(
+    const totalDph = Object.values(dphRozpis).reduce(
       (sum, item) => sum + (parseFloat(item.suma_dph) || 0),
       0
     );
 
+    // Recalculate suma_bez_dph ako súčet všetkých základov DPH
+    const totalBezDph = Object.values(dphRozpis).reduce(
+      (sum, item) => sum + (parseFloat(item.zaklad_dph) || 0),
+      0
+    );
+
+    // Recalculate suma_s_dph ako súčet bez DPH + DPH spolu
+    const totalSDph = totalBezDph + totalDph;
+
     setFormData((prev) => ({
       ...prev,
       dph_rozpis: dphRozpis,
-      suma_dph_total: total.toFixed(2),
+      suma_dph_total: totalDph.toFixed(2),
+      suma_bez_dph: totalBezDph.toFixed(2),
+      suma_s_dph: totalSDph.toFixed(2),
     }));
   };
 
@@ -430,8 +458,85 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
     }
   };
 
-  const handleTextExtracted = (fieldName, text, ocrResult) => {
-    // Pre dátumové polia - konvertuj na ISO formát
+  const handleTextExtracted = async (fieldName, text, ocrResult) => {
+    // Spracovanie DPH polí (formát: dph_19_zaklad alebo dph_19_suma)
+    if (fieldName.startsWith('dph_')) {
+      const parts = fieldName.split('_'); // ['dph', '19', 'zaklad']
+      if (parts.length === 3) {
+        const rate = parseInt(parts[1]); // 19
+        const field = parts[2]; // 'zaklad' alebo 'suma'
+        const fieldKey = field === 'zaklad' ? 'zaklad_dph' : 'suma_dph';
+        const numValue = parseFloat(text) || 0;
+
+        setFormData((prev) => {
+          const updatedRozpis = { ...prev.dph_rozpis };
+          if (!updatedRozpis[rate]) {
+            updatedRozpis[rate] = { zaklad_dph: 0, suma_dph: 0 };
+          }
+          updatedRozpis[rate] = { ...updatedRozpis[rate], [fieldKey]: numValue };
+
+          // Auto-kalkulácia suma_dph pri zmene zaklad_dph
+          if (fieldKey === 'zaklad_dph') {
+            updatedRozpis[rate].suma_dph = parseFloat((numValue * rate / 100).toFixed(2));
+          }
+
+          // Prepočítaj celkovú DPH
+          const totalDph = Object.values(updatedRozpis).reduce(
+            (sum, item) => sum + (parseFloat(item.suma_dph) || 0),
+            0
+          );
+
+          // Prepočítaj celkom bez DPH (súčet všetkých základov)
+          const totalBezDph = Object.values(updatedRozpis).reduce(
+            (sum, item) => sum + (parseFloat(item.zaklad_dph) || 0),
+            0
+          );
+
+          // Prepočítaj celkom s DPH
+          const totalSDph = totalBezDph + totalDph;
+
+          return {
+            ...prev,
+            dph_rozpis: updatedRozpis,
+            suma_dph_total: totalDph.toFixed(2),
+            suma_bez_dph: totalBezDph.toFixed(2),
+            suma_s_dph: totalSDph.toFixed(2)
+          };
+        });
+
+        setActiveField(null);
+
+        let message = `✅ Text bol úspešne extrahovaný a vložený do DPH rozpisu\nSadzba: ${rate}%, Pole: ${field === 'zaklad' ? 'Základ DPH' : 'Suma DPH'}\nHodnota: ${numValue} €`;
+
+        if (ocrResult && ocrResult.template_saved) {
+          message += `\n\n📋 Šablóna partnera bola aktualizovaná!`;
+          if (ocrResult.partner_oracle_id) {
+            message += `\n(Partner ID: ${ocrResult.partner_oracle_id})`;
+          }
+          setTemplateAvailable(true);
+        }
+
+        // Kontrola aktualizácie partnera (pri označení identifikačných polí)
+        if (ocrResult && 'partner_updated' in ocrResult) {
+          if (ocrResult.partner_updated) {
+            message += `\n\n👤 Partner bol aktualizovaný: ${ocrResult.partner_name}`;
+          } else if (ocrResult.warning) {
+            message += `\n\n⚠️ ${ocrResult.warning}`;
+          }
+        }
+
+        alert(message);
+
+        // Ak bol partner aktualizovaný, reloadni detail aby sa zobrazili všetky nové údaje
+        if (ocrResult && ocrResult.partner_updated) {
+          await loadFakturyDetail();
+        }
+
+        return;
+      }
+    }
+
+    // Štandardné polia (nie DPH)
     let processedText = text;
     if (fieldName.includes('datum')) {
       processedText = parseDate(text);
@@ -463,7 +568,21 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
       setTemplateAvailable(true);
     }
 
+    // Kontrola aktualizácie partnera (pri označení identifikačných polí)
+    if (ocrResult && 'partner_updated' in ocrResult) {
+      if (ocrResult.partner_updated) {
+        message += `\n\n👤 Partner bol aktualizovaný: ${ocrResult.partner_name}`;
+      } else if (ocrResult.warning) {
+        message += `\n\n⚠️ ${ocrResult.warning}`;
+      }
+    }
+
     alert(message);
+
+    // Ak bol partner aktualizovaný, reloadni detail aby sa zobrazili všetky nové údaje
+    if (ocrResult && ocrResult.partner_updated) {
+      await loadFakturyDetail();
+    }
   };
 
   if (loading) {
@@ -477,13 +596,6 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
           ← Späť
         </button>
         <h2>Validácia faktúry #{faktura.id}</h2>
-        <button
-          onClick={handleExtract}
-          disabled={extracting}
-          className="extract-btn"
-        >
-          {extracting ? 'Extrahujem...' : (formData.invoice_number ? '🔄 Extrahovať znova' : 'Extrahovať údaje')}
-        </button>
         <button
           onClick={handleApplyTemplate}
           disabled={extracting || !templateAvailable}
@@ -665,6 +777,8 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
             <DPHTable
               dphRozpis={formData.dph_rozpis}
               onChange={handleDPHChange}
+              activeField={activeField}
+              onFieldFocus={setActiveField}
             />
           </div>
 
@@ -672,35 +786,32 @@ function ValidationPanel({ faktura, onComplete, onBack }) {
             <h4>Sumy</h4>
             <div className="form-grid">
               <div className="form-field">
-                <label>Celkom bez DPH (€) {activeField === 'suma_bez_dph' && <span className="active-field-indicator">✓ Aktívne</span>}</label>
+                <label>Celkom bez DPH (€)</label>
                 <input
-                  type="number"
-                  step="0.01"
-                  value={formData.suma_bez_dph}
-                  onChange={(e) => handleInputChange('suma_bez_dph', e.target.value)}
-                  onFocus={() => setActiveField('suma_bez_dph')}
-                  className={`${activeField === 'suma_bez_dph' ? 'active-field' : ''} ${!formData.suma_bez_dph || formData.suma_bez_dph === '' ? 'empty-field' : ''}`}
+                  type="text"
+                  value={formatNumber(formData.suma_bez_dph)}
+                  readOnly
+                  className="readonly"
+                  title="Automaticky vypočítané ako súčet všetkých základov DPH"
                 />
               </div>
               <div className="form-field">
                 <label>DPH spolu (€)</label>
                 <input
-                  type="number"
-                  step="0.01"
-                  value={formData.suma_dph_total}
+                  type="text"
+                  value={formatNumber(formData.suma_dph_total)}
                   readOnly
                   className="readonly"
                 />
               </div>
               <div className="form-field">
-                <label>Celkom s DPH (€) {activeField === 'suma_s_dph' && <span className="active-field-indicator">✓ Aktívne</span>}</label>
+                <label>Celkom s DPH (€)</label>
                 <input
-                  type="number"
-                  step="0.01"
-                  value={formData.suma_s_dph}
-                  onChange={(e) => handleInputChange('suma_s_dph', e.target.value)}
-                  onFocus={() => setActiveField('suma_s_dph')}
-                  className={`${activeField === 'suma_s_dph' ? 'active-field' : ''} ${!formData.suma_s_dph || formData.suma_s_dph === '' ? 'empty-field' : ''}`}
+                  type="text"
+                  value={formatNumber(formData.suma_s_dph)}
+                  readOnly
+                  className="readonly"
+                  title="Automaticky vypočítané: Celkom bez DPH + DPH spolu"
                 />
               </div>
             </div>

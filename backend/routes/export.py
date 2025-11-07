@@ -1,6 +1,8 @@
-from flask import request, jsonify
+from flask import request, jsonify, Response
 import sys
 import os
+import csv
+import io
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from db.models import get_db_connection
 import json
@@ -241,4 +243,159 @@ def register_export_routes(app):
             return jsonify({
                 'status': 'error',
                 'message': f'Chyba pri batch exporte: {str(e)}'
+            }), 500
+
+
+    @app.route('/api/export/csv', methods=['GET'])
+    def export_all_csv():
+        """
+        Exportuje všetky faktúry do CSV formátu pre Excel.
+
+        Query params:
+        - status: filter podľa statusu (optional) - 'all', 'na_verifikaciu', 'schvalena', 'odmietnuta'
+
+        Vracia CSV súbor s hlavičkou:
+        ID, Číslo faktúry, Dodávateľ, IČO, DIČ, IČ DPH, IBAN,
+        Dátum vyhotovenia, Dátum splatnosti, Dátum dodania,
+        Celkom bez DPH, DPH spolu, Celkom s DPH,
+        DPH 0% základ, DPH 0% suma, DPH 5% základ, DPH 5% suma,
+        DPH 19% základ, DPH 19% suma, DPH 23% základ, DPH 23% suma,
+        Status, Vytvorené, Aktualizované
+        """
+        try:
+            status_filter = request.args.get('status', 'all')
+
+            conn = get_db_connection()
+            cursor = conn.cursor()
+
+            # Základný query
+            query = '''
+                SELECT
+                    f.id,
+                    f.invoice_number,
+                    f.supplier_name,
+                    f.ico,
+                    f.dic,
+                    f.ic_dph,
+                    f.iban,
+                    f.datum_vyhotovenia,
+                    f.datum_splatnosti,
+                    f.datum_dodania,
+                    f.suma_bez_dph,
+                    f.suma_dph_total,
+                    f.suma_s_dph,
+                    f.status,
+                    f.created_at,
+                    f.updated_at,
+                    f.partner_id,
+                    f.variabilny_symbol
+                FROM faktury f
+            '''
+
+            params = []
+            if status_filter and status_filter != 'all':
+                query += ' WHERE f.status = ?'
+                params.append(status_filter)
+
+            query += ' ORDER BY f.created_at DESC'
+
+            cursor.execute(query, params)
+            faktury_rows = cursor.fetchall()
+
+            # Vytvor CSV v pamäti
+            output = io.StringIO()
+            writer = csv.writer(output, delimiter=';', quoting=csv.QUOTE_MINIMAL)
+
+            # Hlavička
+            writer.writerow([
+                'ID',
+                'Číslo faktúry',
+                'Variabilný symbol',
+                'Dodávateľ',
+                'IČO',
+                'DIČ',
+                'IČ DPH',
+                'IBAN',
+                'Dátum vyhotovenia',
+                'Dátum splatnosti',
+                'Dátum dodania',
+                'Celkom bez DPH (€)',
+                'DPH spolu (€)',
+                'Celkom s DPH (€)',
+                'DPH 0% základ',
+                'DPH 0% suma',
+                'DPH 5% základ',
+                'DPH 5% suma',
+                'DPH 19% základ',
+                'DPH 19% suma',
+                'DPH 23% základ',
+                'DPH 23% suma',
+                'Status',
+                'Partner ID (Oracle)',
+                'Vytvorené',
+                'Aktualizované'
+            ])
+
+            # Dáta
+            for row in faktury_rows:
+                # Získaj DPH rozpis pre túto faktúru
+                cursor.execute('SELECT sadzba_dph, zaklad_dph, suma_dph FROM dph_rozpis WHERE faktury_id = ?', (row['id'],))
+                dph_rows = cursor.fetchall()
+
+                # Vytvor slovník pre DPH hodnoty
+                dph_data = {0: {'zaklad': '', 'suma': ''}, 5: {'zaklad': '', 'suma': ''},
+                           19: {'zaklad': '', 'suma': ''}, 23: {'zaklad': '', 'suma': ''}}
+
+                for dph_row in dph_rows:
+                    rate = int(float(dph_row['sadzba_dph']))
+                    if rate in dph_data:
+                        dph_data[rate]['zaklad'] = dph_row['zaklad_dph'] if dph_row['zaklad_dph'] else ''
+                        dph_data[rate]['suma'] = dph_row['suma_dph'] if dph_row['suma_dph'] else ''
+
+                writer.writerow([
+                    row['id'],
+                    row['invoice_number'] or '',
+                    row['variabilny_symbol'] or '',
+                    row['supplier_name'] or '',
+                    row['ico'] or '',
+                    row['dic'] or '',
+                    row['ic_dph'] or '',
+                    row['iban'] or '',
+                    row['datum_vyhotovenia'] or '',
+                    row['datum_splatnosti'] or '',
+                    row['datum_dodania'] or '',
+                    row['suma_bez_dph'] or '',
+                    row['suma_dph_total'] or '',
+                    row['suma_s_dph'] or '',
+                    dph_data[0]['zaklad'],
+                    dph_data[0]['suma'],
+                    dph_data[5]['zaklad'],
+                    dph_data[5]['suma'],
+                    dph_data[19]['zaklad'],
+                    dph_data[19]['suma'],
+                    dph_data[23]['zaklad'],
+                    dph_data[23]['suma'],
+                    row['status'] or '',
+                    row['partner_id'] or '',
+                    row['created_at'] or '',
+                    row['updated_at'] or ''
+                ])
+
+            conn.close()
+
+            # Vráť CSV ako response
+            output.seek(0)
+            return Response(
+                output.getvalue(),
+                mimetype='text/csv; charset=utf-8',
+                headers={
+                    'Content-Disposition': f'attachment; filename=faktury_export.csv',
+                    'Content-Type': 'text/csv; charset=utf-8'
+                }
+            )
+
+        except Exception as e:
+            return jsonify({
+                'status': 'error',
+                'message': f'Chyba pri CSV exporte: {str(e)}'
             }), 500

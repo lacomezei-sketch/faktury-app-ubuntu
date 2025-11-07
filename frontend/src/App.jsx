@@ -3,6 +3,7 @@ import UploadSection from './components/UploadSection';
 import ValidationPanel from './components/ValidationPanel';
 import FakturyList from './components/FakturyList';
 import Analytics from './components/Analytics';
+import Settings from './components/Settings';
 import { getFaktury } from './api/client';
 import './App.css';
 
@@ -10,7 +11,7 @@ function App() {
   const [selectedFaktura, setSelectedFaktura] = useState(null);
   const [faktury, setFaktury] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [view, setView] = useState('upload'); // 'upload' | 'validation' | 'list' | 'analytics'
+  const [view, setView] = useState('upload'); // 'upload' | 'validation' | 'list' | 'analytics' | 'settings'
 
   const loadFaktury = async () => {
     try {
@@ -67,6 +68,12 @@ function App() {
           >
             📊 Analytics
           </button>
+          <button
+            className={view === 'settings' ? 'active' : ''}
+            onClick={() => setView('settings')}
+          >
+            ⚙️ Nastavenia
+          </button>
         </nav>
       </header>
 
@@ -88,12 +95,19 @@ function App() {
           <ValidationPanel
             faktura={selectedFaktura}
             onComplete={handleValidationComplete}
-            onBack={() => setView('list')}
+            onBack={() => {
+              loadFaktury();
+              setView('list');
+            }}
           />
         )}
 
         {view === 'analytics' && (
           <Analytics onBack={() => setView('list')} />
+        )}
+
+        {view === 'settings' && (
+          <Settings onBack={() => setView('list')} />
         )}
       </main>
     </div>

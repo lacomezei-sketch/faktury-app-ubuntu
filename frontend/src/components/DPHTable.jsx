@@ -1,7 +1,14 @@
 import React from 'react';
 import './DPHTable.css';
 
-function DPHTable({ dphRozpis = {}, onChange }) {
+// Pomocná funkcia na formátovanie číselných hodnôt na 2 desatinné miesta
+const formatNumber = (value) => {
+  if (!value && value !== 0) return '0.00';
+  const num = parseFloat(value);
+  return isNaN(num) ? '0.00' : num.toFixed(2);
+};
+
+function DPHTable({ dphRozpis = {}, onChange, activeField, onFieldFocus }) {
   // Pevné sadzby DPH podľa aktuálneho zákona
   const VAT_RATES = [0, 5, 19, 23];
 
@@ -94,15 +101,28 @@ function DPHTable({ dphRozpis = {}, onChange }) {
             <td className="dph-label-col">Základ DPH (€)</td>
             {VAT_RATES.map(rate => {
               const zaklad = rozpisData[rate]?.zaklad_dph || 0;
+              const fieldName = `dph_${rate}_zaklad`;
+              const isActive = activeField === fieldName;
               return (
                 <td key={`zaklad-${rate}`} className="dph-value-col">
+                  {isActive && <span className="active-field-indicator" style={{fontSize: '10px'}}>✓ Aktívne</span>}
                   <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={zaklad}
-                    onChange={(e) => handleChange(rate, 'zaklad_dph', e.target.value)}
-                    className="input-field"
+                    type="text"
+                    value={formatNumber(zaklad)}
+                    onChange={(e) => {
+                      const value = e.target.value.replace(',', '.');
+                      if (value === '' || !isNaN(parseFloat(value))) {
+                        handleChange(rate, 'zaklad_dph', value);
+                      }
+                    }}
+                    onFocus={() => onFieldFocus && onFieldFocus(fieldName)}
+                    onBlur={(e) => {
+                      // Pri strate focusu znovu naformátuj na 2 desatinné miesta
+                      const num = parseFloat(e.target.value) || 0;
+                      handleChange(rate, 'zaklad_dph', num.toFixed(2));
+                    }}
+                    className={`input-field ${isActive ? 'active-field' : ''}`}
+                    title={`OCR pole: ${fieldName}`}
                   />
                 </td>
               );
@@ -112,16 +132,28 @@ function DPHTable({ dphRozpis = {}, onChange }) {
             <td className="dph-label-col">Suma DPH (€)</td>
             {VAT_RATES.map(rate => {
               const suma = rozpisData[rate]?.suma_dph || 0;
+              const fieldName = `dph_${rate}_suma`;
+              const isActive = activeField === fieldName;
               return (
                 <td key={`suma-${rate}`} className="dph-value-col">
+                  {isActive && <span className="active-field-indicator" style={{fontSize: '10px'}}>✓ Aktívne</span>}
                   <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={suma}
-                    onChange={(e) => handleChange(rate, 'suma_dph', e.target.value)}
-                    className="input-field dph-calculated"
-                    title="Automaticky vypočítané: Základ × Sadzba / 100"
+                    type="text"
+                    value={formatNumber(suma)}
+                    onChange={(e) => {
+                      const value = e.target.value.replace(',', '.');
+                      if (value === '' || !isNaN(parseFloat(value))) {
+                        handleChange(rate, 'suma_dph', value);
+                      }
+                    }}
+                    onFocus={() => onFieldFocus && onFieldFocus(fieldName)}
+                    onBlur={(e) => {
+                      // Pri strate focusu znovu naformátuj na 2 desatinné miesta
+                      const num = parseFloat(e.target.value) || 0;
+                      handleChange(rate, 'suma_dph', num.toFixed(2));
+                    }}
+                    className={`input-field dph-calculated ${isActive ? 'active-field' : ''}`}
+                    title={`OCR pole: ${fieldName} (Automaticky vypočítané: Základ × Sadzba / 100)`}
                   />
                 </td>
               );

@@ -41,12 +41,6 @@ export const getFakturyDetail = async (fakturyId) => {
   return response.data;
 };
 
-// Extrahuj údaje z faktúry
-export const extractFakturyData = async (fakturyId) => {
-  const response = await api.post(`/extract`, { faktury_id: fakturyId });
-  return response.data;
-};
-
 // Aktualizuj faktúru
 export const updateFaktury = async (fakturyId, data) => {
   const response = await api.put(`/faktury/${fakturyId}`, data);
@@ -128,6 +122,18 @@ export const searchPartners = async (field, text) => {
     field,  // 'ico', 'dic', 'ic_dph', 'name'
     text
   });
+  return response.data;
+};
+
+// Získaj nastavenia vlastnej firmy
+export const getCompanySettings = async () => {
+  const response = await api.get(`/settings/company`);
+  return response.data;
+};
+
+// Aktualizuj nastavenia vlastnej firmy
+export const updateCompanySettings = async (data) => {
+  const response = await api.post(`/settings/company`, data);
   return response.data;
 };
 

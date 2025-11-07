@@ -7,6 +7,42 @@ from db.models import get_db_connection
 from services.oracle_service import lookup_by_any_identifier, normalize_identifier
 
 
+def get_company_blacklist() -> Dict[str, list]:
+    """
+    Načíta nastavenia vlastnej firmy a vráti blacklist identifikátorov.
+
+    Returns:
+        Dictionary s blacklistami:
+        {
+            'ico': ['31365078'],
+            'dic': ['2020315440'],
+            'ic_dph': ['SK2020315440']
+        }
+    """
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute('SELECT ico, dic, ic_dph FROM company_settings WHERE id = 1')
+        settings = cursor.fetchone()
+        conn.close()
+
+        if not settings:
+            return {'ico': [], 'dic': [], 'ic_dph': []}
+
+        # Vytvor blacklist - každý identifikátor ako list (pre budúce rozšírenie)
+        blacklist = {
+            'ico': [settings['ico']] if settings['ico'] else [],
+            'dic': [settings['dic']] if settings['dic'] else [],
+            'ic_dph': [settings['ic_dph']] if settings['ic_dph'] else []
+        }
+
+        return blacklist
+
+    except Exception as e:
+        print(f"[WARNING] Chyba pri načítavaní company_settings: {str(e)}")
+        return {'ico': [], 'dic': [], 'ic_dph': []}
+
+
 def parse_invoice_data(text: str) -> Dict[str, Any]:
     """
     Parsuje text faktúry a extrahuje všetky relevantné údaje.
@@ -17,11 +53,14 @@ def parse_invoice_data(text: str) -> Dict[str, Any]:
     Returns:
         Dictionary s extrahovanými údajmi
     """
+    # Načítaj nastavenia vlastnej firmy pre blacklist
+    company_blacklist = get_company_blacklist()
+
     data = {
         'supplier': {
-            'ico': rp.extract_ico(text),
-            'dic': rp.extract_dic(text),
-            'ic_dph': rp.extract_ic_dph(text),
+            'ico': rp.extract_ico(text, blacklist=company_blacklist.get('ico', [])),
+            'dic': rp.extract_dic(text, blacklist=company_blacklist.get('dic', [])),
+            'ic_dph': rp.extract_ic_dph(text, blacklist=company_blacklist.get('ic_dph', [])),
             'name': rp.extract_supplier_name(text),
             'iban': rp.extract_iban(text)
         },

@@ -2,11 +2,65 @@ from flask import request, jsonify
 import os
 import sys
 import json
+import re
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from db.models import get_db_connection
 from extraction.extractor import extract_invoice_data, save_extracted_data_to_db, get_faktury_by_id
 from extraction.tesseract_handler import extract_text_from_pdf_region
 from extraction.context_validator import validate_extracted_field
+
+
+def normalize_number(text):
+    """
+    Normalizuje číslo z rôznych formátov na float.
+    Podporuje:
+    - Slovenský formát: "1 950,00" (medzera = tisíce, čiarka = desatinná)
+    - Anglický formát: "1,950.00" (čiarka = tisíce, bodka = desatinná)
+    - Čistý formát: "1950.00"
+
+    Returns:
+        float: Normalizovaná číselná hodnota
+    """
+    if not text:
+        return 0.0
+
+    # Konvertuj na string a odstráň whitespace na začiatku/konci
+    text = str(text).strip()
+
+    # Odstráň všetky medzery (slovenský oddeľovač tisícok)
+    text = text.replace(' ', '')
+
+    # Zisti, či používa čiarku alebo bodku ako desatinný oddeľovač
+    # Ak je posledná čiarka/bodka až pri posledných 1-2 znakoch, je to desatinný oddeľovač
+    # Ak je čiarka následovaná 3 číslicami a ďalšou čiarkou/bodkou, je to oddeľovač tisícok
+
+    # Detekcia: Ak má čiarku A bodku, tak bodka je desatinná (anglický formát)
+    if ',' in text and '.' in text:
+        # Anglický formát: 1,950.00
+        text = text.replace(',', '')  # Odstráň oddeľovače tisícok
+    # Ak má len čiarku, pravdepodobne slovenský formát
+    elif ',' in text:
+        # Skontroluj, či je to desatinná čiarka (1 950,00) alebo oddeľovač tisícok (1,950)
+        comma_pos = text.rfind(',')
+        # Ak sú za čiarkou 2 znaky alebo menej, je to desatinná čiarka
+        if len(text) - comma_pos - 1 <= 2:
+            text = text.replace(',', '.')  # Slovenský formát
+        else:
+            # Možno viacero čiarok - odstráň všetky okrem poslednej
+            parts = text.split(',')
+            if len(parts[-1]) <= 2:
+                text = ''.join(parts[:-1]) + '.' + parts[-1]
+            else:
+                text = text.replace(',', '')
+
+    # Odstráň všetky non-numeric znaky okrem bodky a mínusu
+    text = re.sub(r'[^\d.\-]', '', text)
+
+    try:
+        return float(text)
+    except ValueError:
+        print(f"[WARNING] Nepodarilo sa konvertovať '{text}' na float, vraciam 0.0")
+        return 0.0
 
 
 def register_extraction_routes(app):
@@ -210,18 +264,21 @@ def register_extraction_routes(app):
                 }), 404
 
             # Extrahuj text z oblasti
+            field_name = data.get('field_name', None)
             result = extract_text_from_pdf_region(
                 file_path,
                 int(data['page']),
                 float(data['x']),
                 float(data['y']),
                 float(data['width']),
-                float(data['height'])
+                float(data['height']),
+                field_name=field_name
             )
 
             # Ak bolo zadané pole, ulož pozíciu do databázy
             if 'field_name' in data and result['status'] == 'success':
                 field_name = data['field_name']
+                extracted_value = result.get('text', '')
 
                 # Načítaj existujúce pozície pre faktúru
                 field_positions = {}
@@ -241,8 +298,65 @@ def register_extraction_routes(app):
                 )
                 conn.commit()
 
+                # DÔLEŽITÉ: Ak je pole identifikačné (ico, dic, ic_dph), znovu vyhľadaj partnera v Oracle
+                oracle_id = faktury['partner_id']  # Aktuálny partner_id (môže byť nesprávny)
+
+                if field_name in ['ico', 'dic', 'ic_dph'] and extracted_value:
+                    from services.oracle_service import lookup_by_any_identifier
+
+                    # Vytvor slovník pre lookup - použi extrahovanú hodnotu pre aktuálne pole
+                    lookup_params = {
+                        'ico': faktury['ico'],
+                        'dic': faktury['dic'],
+                        'ic_dph': faktury['ic_dph']
+                    }
+                    # Aktualizuj s novou hodnotou
+                    lookup_params[field_name] = extracted_value
+
+                    # Vyhľadaj partnera v Oracle
+                    partner = lookup_by_any_identifier(
+                        ico=lookup_params['ico'],
+                        dic=lookup_params['dic'],
+                        ic_dph=lookup_params['ic_dph'],
+                        name=None
+                    )
+
+                    if partner:
+                        # Partner nájdený - aktualizuj údaje vo faktúre
+                        oracle_id = partner['oracle_id']
+                        cursor.execute('''
+                            UPDATE faktury
+                            SET partner_id = ?, supplier_name = ?, ico = ?, dic = ?, ic_dph = ?, iban = ?
+                            WHERE id = ?
+                        ''', (
+                            partner['oracle_id'],
+                            partner['name'],
+                            partner['ico'],
+                            partner['dic'],
+                            partner['ic_dph'],
+                            partner.get('iban'),
+                            faktury_id
+                        ))
+                        conn.commit()
+
+                        result['partner_updated'] = True
+                        result['partner_name'] = partner['name']
+                        result['partner_oracle_id'] = oracle_id
+                    else:
+                        # Partner nenájdený - nastav partner_id na NULL
+                        oracle_id = None
+                        cursor.execute('''
+                            UPDATE faktury
+                            SET partner_id = NULL
+                            WHERE id = ?
+                        ''', (faktury_id,))
+                        conn.commit()
+
+                        result['partner_updated'] = False
+                        result['warning'] = 'Partner nenájdený v Oracle - šablóna sa neuloží'
+
                 # NOVÉ: Ulož šablónu aj do partnera (ak existuje)
-                oracle_id = faktury['partner_id']  # Toto je Oracle ID (nie interné DB id)
+                # Teraz používame aktualizované oracle_id
 
                 # Ak máme oracle_id, ulož šablónu do partnera
                 if oracle_id:
@@ -457,7 +571,8 @@ def register_extraction_routes(app):
                         float(position['x']),
                         float(position['y']),
                         float(position['width']),
-                        float(position['height'])
+                        float(position['height']),
+                        field_name=field_name
                     )
 
                     if result['status'] == 'success':
@@ -497,6 +612,7 @@ def register_extraction_routes(app):
             # Ulož extrahované údaje do faktúry
             update_fields = []
             update_values = []
+            dph_fields = {}  # Slovník pre DPH polia: {rate: {zaklad_dph: ..., suma_dph: ...}}
 
             field_mapping = {
                 'ico': 'ico',
@@ -505,6 +621,7 @@ def register_extraction_routes(app):
                 'supplier_name': 'supplier_name',
                 'iban': 'iban',
                 'invoice_number': 'invoice_number',
+                'variabilny_symbol': 'variabilny_symbol',
                 'datum_vyhotovenia': 'datum_vyhotovenia',
                 'datum_splatnosti': 'datum_splatnosti',
                 'datum_dodania': 'datum_dodania'
@@ -515,12 +632,44 @@ def register_extraction_routes(app):
                     update_fields.append(f"{db_column} = ?")
                     update_values.append(extracted_fields[field_name])
 
+            # Spracovanie DPH polí (formát: dph_19_zaklad alebo dph_19_suma)
+            for field_name in extracted_fields.keys():
+                if field_name.startswith('dph_'):
+                    parts = field_name.split('_')
+                    if len(parts) == 3:
+                        rate = int(parts[1])  # 19
+                        field_type = parts[2]  # 'zaklad' alebo 'suma'
+                        value = normalize_number(extracted_fields[field_name])
+
+                        if rate not in dph_fields:
+                            dph_fields[rate] = {'zaklad_dph': 0, 'suma_dph': 0}
+
+                        if field_type == 'zaklad':
+                            dph_fields[rate]['zaklad_dph'] = value
+                        elif field_type == 'suma':
+                            dph_fields[rate]['suma_dph'] = value
+
             if update_fields:
                 update_values.append(faktury_id)
                 cursor.execute(
                     f"UPDATE faktury SET {', '.join(update_fields)} WHERE id = ?",
                     update_values
                 )
+                conn.commit()
+
+            # Ulož DPH rozpis do databázy
+            if dph_fields:
+                # Zmaž existujúce DPH rozpis pre túto faktúru
+                cursor.execute('DELETE FROM dph_rozpis WHERE faktury_id = ?', (faktury_id,))
+
+                # Vlož nové hodnoty
+                for rate, values in dph_fields.items():
+                    if values['zaklad_dph'] > 0 or values['suma_dph'] > 0:
+                        cursor.execute('''
+                            INSERT INTO dph_rozpis (faktury_id, sadzba_dph, zaklad_dph, suma_dph)
+                            VALUES (?, ?, ?, ?)
+                        ''', (faktury_id, rate, values['zaklad_dph'], values['suma_dph']))
+
                 conn.commit()
 
             conn.close()

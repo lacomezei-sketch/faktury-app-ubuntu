@@ -135,10 +135,14 @@ def extract_identifiers_from_pdf(pdf_path: str, lang: str = 'slk+eng') -> dict:
 
     # Použij regex patterny na nájdenie identifikátorov
     from extraction.regex_patterns import extract_ico, extract_dic, extract_ic_dph, extract_supplier_name
+    from extraction.parser import get_company_blacklist
 
-    ico = extract_ico(full_text)
-    dic = extract_dic(full_text)
-    ic_dph = extract_ic_dph(full_text)
+    # Načítaj blacklist vlastnej firmy, aby sa preskočili naše identifikátory
+    blacklist = get_company_blacklist()
+
+    ico = extract_ico(full_text, blacklist=blacklist.get('ico', []))
+    dic = extract_dic(full_text, blacklist=blacklist.get('dic', []))
+    ic_dph = extract_ic_dph(full_text, blacklist=blacklist.get('ic_dph', []))
     supplier_name = extract_supplier_name(full_text)
 
     return {
@@ -150,7 +154,7 @@ def extract_identifiers_from_pdf(pdf_path: str, lang: str = 'slk+eng') -> dict:
     }
 
 
-def extract_text_from_pdf_region(pdf_path: str, page_num: int, x: float, y: float, width: float, height: float, lang: str = 'slk+eng') -> Optional[dict]:
+def extract_text_from_pdf_region(pdf_path: str, page_num: int, x: float, y: float, width: float, height: float, lang: str = 'slk+eng', field_name: str = None) -> Optional[dict]:
     """
     Extrahuje text z konkrétnej oblasti PDF pomocou OCR.
 
@@ -162,6 +166,7 @@ def extract_text_from_pdf_region(pdf_path: str, page_num: int, x: float, y: floa
         width: Šírka oblasti (v percentách, 0-100)
         height: Výška oblasti (v percentách, 0-100)
         lang: Jazyk pre OCR (default: slovenčina + angličtina)
+        field_name: Názov poľa (voliteľné) - používa sa pre optimalizáciu OCR nastavení
 
     Returns:
         Dictionary s extrahovaným textom a informáciami o oblasti, alebo None pri chybe
@@ -181,18 +186,24 @@ def extract_text_from_pdf_region(pdf_path: str, page_num: int, x: float, y: floa
         }
 
     try:
-        # Konvertuj PDF na obrázky s vysokým DPI pre lepšiu kvalitu OCR (zvýšené z 300 na 600)
-        images = pdf2image.convert_from_path(pdf_path, dpi=600)
+        # Konvertuj LEN požadovanú stranu PDF (OPTIMALIZÁCIA: rychlejšie ako konvertovať všetky strany)
+        # Znížené DPI z 600 na 400 - stále dobrá kvalita, ale 2.25x rýchlejšie
+        images = pdf2image.convert_from_path(
+            pdf_path,
+            dpi=400,
+            first_page=page_num,
+            last_page=page_num
+        )
 
-        if page_num < 1 or page_num > len(images):
+        if not images:
             return {
                 'status': 'error',
-                'message': f'Neplatné číslo strany: {page_num}. PDF má {len(images)} strán.',
+                'message': f'Nepodarilo sa načítať stranu {page_num} z PDF.',
                 'text': None
             }
 
-        # Získaj obrázok požadovanej strany
-        image = images[page_num - 1]
+        # Získaj obrázok (je len jeden, lebo sme konvertovali len jednu stranu)
+        image = images[0]
         img_width, img_height = image.size
 
         # Prepočítaj percentá na pixely
@@ -206,28 +217,78 @@ def extract_text_from_pdf_region(pdf_path: str, page_num: int, x: float, y: floa
 
         # === PREPROCESSING PRE LEPŠIU KVALITU OCR ===
 
+        # Detekcia typu poľa - numerické polia potrebujú iné nastavenie
+        # Len polia ktoré obsahujú VÝHRADNE číselné hodnoty (sumy, DPH základy/sumy)
+        is_numeric_field = field_name and (
+            field_name.startswith('dph_') or
+            field_name in ['suma_bez_dph', 'suma_s_dph', 'suma_dph_total', 'variabilny_symbol']
+        )
+
         # 1. Konvertuj na grayscale
         cropped_image = cropped_image.convert('L')
 
-        # 2. Zväčši kontrast pomocou ImageEnhance
-        enhancer = ImageEnhance.Contrast(cropped_image)
-        cropped_image = enhancer.enhance(2.0)  # Zvýš kontrast 2x
+        # 2. Pre numerické polia použij miernejší kontrast
+        if is_numeric_field:
+            enhancer = ImageEnhance.Contrast(cropped_image)
+            cropped_image = enhancer.enhance(1.5)  # Miernejší kontrast pre čísla
+        else:
+            enhancer = ImageEnhance.Contrast(cropped_image)
+            cropped_image = enhancer.enhance(2.0)  # Silnejší kontrast pre text
 
-        # 3. Zaostrenie
-        cropped_image = cropped_image.filter(ImageFilter.SHARPEN)
+        # 3. Aplikuj threshold podľa typu poľa (VYPNUTÉ zaostrenie pre rýchlosť)
+        if not is_numeric_field:
+            # Konvertuj na binárny obrázok (čierna/biela) pre text
+            img_array = np.array(cropped_image)
+            threshold = 128
+            img_array = np.where(img_array > threshold, 255, 0).astype(np.uint8)
+            cropped_image = Image.fromarray(img_array)
+        else:
+            # Pre numerické polia použij veľmi nízky threshold aby sa nezstratili tenké znaky (čiarky, bodky)
+            img_array = np.array(cropped_image)
+            threshold = 80  # Znížené z 100 na 80 - zachová tenké znaky ako čiarky
+            img_array = np.where(img_array > threshold, 255, 0).astype(np.uint8)
+            cropped_image = Image.fromarray(img_array)
 
-        # 4. Aplikuj threshold pre čiernobiele obrázky (lepšie pre OCR)
-        # Konvertuj na binárny obrázok (čierna/biela)
-        img_array = np.array(cropped_image)
-        threshold = 128
-        img_array = np.where(img_array > threshold, 255, 0).astype(np.uint8)
-        cropped_image = Image.fromarray(img_array)
+            # Dodatočne aplikuj dilate na zhrubnutie tenkých čiar (čiarky, bodky)
+            # Toto pomôže OCR lepšie rozpoznať interpunkciu
+            try:
+                from scipy import ndimage
+                cropped_image_array = np.array(cropped_image)
+                # Dilate len pre čierne pixely (znaky)
+                dilated = ndimage.binary_dilation(cropped_image_array < 128, iterations=1)
+                cropped_image_array = np.where(dilated, 0, 255).astype(np.uint8)
+                cropped_image = Image.fromarray(cropped_image_array)
+            except ImportError:
+                # Scipy nie je nainštalované - pokračuj bez dilation
+                pass
 
-        # Aplikuj OCR na orezanú a spracovanú oblasť s konfiguráciou pre lepšiu presnosť
-        # PSM 6 = predpokladá jeden blok textu
-        # PSM 7 = predpokladá jeden riadok textu
-        custom_config = r'--oem 3 --psm 6'
+        # DEBUG: Ulož spracovaný obrázok pre analýzu (voliteľné)
+        # Pomôže diagnostikovať problémy s OCR
+        debug_mode = os.environ.get('OCR_DEBUG', 'false').lower() == 'true'
+        if debug_mode:
+            debug_dir = '/tmp/ocr_debug'
+            os.makedirs(debug_dir, exist_ok=True)
+            debug_filename = f"{debug_dir}/{field_name or 'unknown'}_{page_num}.png"
+            cropped_image.save(debug_filename)
+            print(f"[OCR DEBUG] Saved processed image to: {debug_filename}")
+
+        # Aplikuj OCR na orezanú a spracovanú oblasť s konfiguráciou podľa typu poľa
+        if is_numeric_field:
+            # Pre numerické polia:
+            # PSM 7 = jeden riadok textu (optimálne pre čísla)
+            # tessedit_char_whitelist = povolené znaky (číslice, medzera, čiarka, bodka, €)
+            # POZOR: Whitelist musí byť BEZ úvodzoviek!
+            custom_config = r'--oem 3 --psm 7 -c tessedit_char_whitelist=0123456789., '
+        else:
+            # Pre textové polia:
+            # PSM 6 = jeden blok textu
+            custom_config = r'--oem 3 --psm 6'
+
         text = pytesseract.image_to_string(cropped_image, lang=lang, config=custom_config)
+
+        # DEBUG: Vypíš raw OCR výstup
+        if debug_mode or field_name:
+            print(f"[OCR] Field: {field_name}, Page: {page_num}, Raw text: '{text}', Config: {custom_config}")
 
         # Vyčisti text - odstráň bežné prefixy ak ich používateľ označil
         cleaned_text = text.strip() if text else ''

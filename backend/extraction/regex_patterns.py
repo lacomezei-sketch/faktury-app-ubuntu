@@ -89,22 +89,95 @@ DPH_SADZBA_PATTERN = r'(\d{1,2})[,\.]?0*\s*%'
 SUPPLIER_NAME_PATTERN = r'(?:Dodávateľ|Dodavatel|Supplier|Predávajúci):?\s*([A-Za-zÀ-ž0-9\s\.,\-]+?)(?:\n|IČO|DIČ)'
 
 
-def extract_ico(text):
-    """Extrahuje IČO z textu"""
-    match = re.search(ICO_PATTERN, text, re.IGNORECASE)
-    return match.group(1) if match else None
+def extract_ico(text, blacklist=None):
+    """
+    Extrahuje IČO z textu.
+
+    Args:
+        text: Text na spracovanie
+        blacklist: List IČO, ktoré sa majú preskočiť (napr. vlastná firma)
+
+    Returns:
+        IČO alebo None
+    """
+    if blacklist is None:
+        blacklist = []
+
+    # Normalizuj blacklist (odstráň medzery a nečíselné znaky)
+    normalized_blacklist = [re.sub(r'[^0-9]', '', str(ico)) for ico in blacklist if ico]
+
+    # Hľadaj všetky výskyty IČO
+    for match in re.finditer(ICO_PATTERN, text, re.IGNORECASE):
+        ico = match.group(1)
+        normalized_ico = re.sub(r'[^0-9]', '', ico)
+
+        # Preskočí, ak je v blackliste
+        if normalized_ico not in normalized_blacklist:
+            return ico
+
+    return None
 
 
-def extract_dic(text):
-    """Extrahuje DIČ z textu"""
-    match = re.search(DIC_PATTERN, text, re.IGNORECASE)
-    return match.group(1) if match else None
+def extract_dic(text, blacklist=None):
+    """
+    Extrahuje DIČ z textu.
+
+    Args:
+        text: Text na spracovanie
+        blacklist: List DIČ, ktoré sa majú preskočiť (napr. vlastná firma)
+
+    Returns:
+        DIČ alebo None
+    """
+    if blacklist is None:
+        blacklist = []
+
+    # Normalizuj blacklist (odstráň medzery a nečíselné znaky)
+    normalized_blacklist = [re.sub(r'[^0-9]', '', str(dic)) for dic in blacklist if dic]
+
+    # Hľadaj všetky výskyty DIČ
+    for match in re.finditer(DIC_PATTERN, text, re.IGNORECASE):
+        dic = match.group(1)
+        normalized_dic = re.sub(r'[^0-9]', '', dic)
+
+        # Preskočí, ak je v blackliste
+        if normalized_dic not in normalized_blacklist:
+            return dic
+
+    return None
 
 
-def extract_ic_dph(text):
-    """Extrahuje IČ DPH z textu"""
-    match = re.search(IC_DPH_PATTERN, text, re.IGNORECASE)
-    return match.group(1) if match else None
+def extract_ic_dph(text, blacklist=None):
+    """
+    Extrahuje IČ DPH z textu.
+
+    Args:
+        text: Text na spracovanie
+        blacklist: List IČ DPH, ktoré sa majú preskočiť (napr. vlastná firma)
+
+    Returns:
+        IČ DPH alebo None
+    """
+    if blacklist is None:
+        blacklist = []
+
+    # Normalizuj blacklist (odstráň SK prefix, medzery a nečíselné znaky)
+    normalized_blacklist = []
+    for ic_dph in blacklist:
+        if ic_dph:
+            normalized = re.sub(r'[^0-9]', '', str(ic_dph).upper())
+            normalized_blacklist.append(normalized)
+
+    # Hľadaj všetky výskyty IČ DPH
+    for match in re.finditer(IC_DPH_PATTERN, text, re.IGNORECASE):
+        ic_dph = match.group(1)
+        normalized_ic_dph = re.sub(r'[^0-9]', '', ic_dph.upper())
+
+        # Preskočí, ak je v blackliste
+        if normalized_ic_dph not in normalized_blacklist:
+            return ic_dph
+
+    return None
 
 
 def extract_iban(text):

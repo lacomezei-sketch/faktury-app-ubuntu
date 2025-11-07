@@ -290,7 +290,7 @@ def register_faktury_routes(app):
                 validation_result = validate_faktury_completeness(faktury_data)
 
                 # 2. KONTROLA MANUÁLNYCH ZMIEN
-                changes_result = compare_with_extracted_data(faktury_data, faktury.get('extrahove_udaje'))
+                changes_result = compare_with_extracted_data(faktury_data, faktury_data.get('extrahove_udaje'))
 
                 # 3. FAKTÚRA JE "BEZ CHYBY" LEN AK:
                 # - Je úplná (všetky povinné polia)

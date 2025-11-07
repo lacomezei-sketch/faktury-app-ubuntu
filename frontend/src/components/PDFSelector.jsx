@@ -65,11 +65,23 @@ function PDFSelector({ fakturaId, fileName, activeField, onTextExtracted, onReor
         // Získaj viewport so škálou a kompenzovanou rotáciou
         const viewport = page.getViewport({ scale, rotation: totalRotation });
 
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
+        // Zvýš rozlíšenie canvasu pre lepšiu kvalitu (backing store)
+        // Používame 2x DPI pre ostrejší render a presnejšie označovanie
+        const outputScale = 2;
+
+        canvas.width = Math.floor(viewport.width * outputScale);
+        canvas.height = Math.floor(viewport.height * outputScale);
+
+        // Nastav CSS veľkosť na pôvodnú veľkosť (vizuálne)
+        canvas.style.width = `${viewport.width}px`;
+        canvas.style.height = `${viewport.height}px`;
 
         // Vyčisti canvas pred renderovaním
         context.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Škáluj kontext pre vyššie rozlíšenie
+        context.save();
+        context.scale(outputScale, outputScale);
 
         const renderContext = {
           canvasContext: context,
@@ -79,6 +91,9 @@ function PDFSelector({ fakturaId, fileName, activeField, onTextExtracted, onReor
         // Uložíme si render task aby sme ho mohli zrušiť
         renderTask = page.render(renderContext);
         await renderTask.promise;
+
+        // Obnov kontext po renderovaní
+        context.restore();
       } catch (error) {
         // Ignoruj chybu zrušeného renderovania
         if (error.name === 'RenderingCancelledException') {
@@ -148,11 +163,14 @@ function PDFSelector({ fakturaId, fileName, activeField, onTextExtracted, onReor
     const width = Math.abs(selection.endX - selection.startX);
     const height = Math.abs(selection.endY - selection.startY);
 
-    // Prevod na percentá
-    const xPercent = (x / canvas.width) * 100;
-    const yPercent = (y / canvas.height) * 100;
-    const widthPercent = (width / canvas.width) * 100;
-    const heightPercent = (height / canvas.height) * 100;
+    // Získaj CSS rozmery (vizuálne rozmery)
+    const rect = canvas.getBoundingClientRect();
+
+    // Prevod na percentá relatívne k CSS rozmerom (nie k canvas.width/height ktoré sú 2x)
+    const xPercent = (x / rect.width) * 100;
+    const yPercent = (y / rect.height) * 100;
+    const widthPercent = (width / rect.width) * 100;
+    const heightPercent = (height / rect.height) * 100;
 
     // Kontrola minimálnej veľkosti výberu
     if (widthPercent < 1 || heightPercent < 1) {
@@ -199,20 +217,29 @@ function PDFSelector({ fakturaId, fileName, activeField, onTextExtracted, onReor
     const overlay = document.getElementById('selection-overlay');
     if (!overlay) return;
 
+    const rect = canvas.getBoundingClientRect();
     const context = overlay.getContext('2d');
+
+    // Nastav overlay rozmery na rovnaké ako canvas (vrátane 2x backing store)
     overlay.width = canvas.width;
     overlay.height = canvas.height;
 
+    // Nastav CSS rozmery overlay na rovnaké ako canvas CSS rozmery
+    overlay.style.width = `${rect.width}px`;
+    overlay.style.height = `${rect.height}px`;
+
     context.clearRect(0, 0, overlay.width, overlay.height);
 
-    const x = Math.min(selection.startX, selection.endX);
-    const y = Math.min(selection.startY, selection.endY);
-    const width = Math.abs(selection.endX - selection.startX);
-    const height = Math.abs(selection.endY - selection.startY);
+    // Prepočítaj selection súradnice z CSS pixelov na canvas pixely
+    const outputScale = canvas.width / rect.width;
+    const x = Math.min(selection.startX, selection.endX) * outputScale;
+    const y = Math.min(selection.startY, selection.endY) * outputScale;
+    const width = Math.abs(selection.endX - selection.startX) * outputScale;
+    const height = Math.abs(selection.endY - selection.startY) * outputScale;
 
     // Nakreslenie obdĺžnika výberu
     context.strokeStyle = '#2196F3';
-    context.lineWidth = 2;
+    context.lineWidth = 2 * outputScale;
     context.strokeRect(x, y, width, height);
 
     // Polotransparentné pozadie

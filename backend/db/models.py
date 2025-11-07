@@ -18,14 +18,11 @@ def init_database():
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS partners (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            oracle_id INTEGER UNIQUE,
-            ico TEXT UNIQUE NOT NULL,
-            dic TEXT,
-            ic_dph TEXT,
-            name TEXT NOT NULL,
+            oracle_id TEXT NOT NULL UNIQUE,
             automatika_povolena BOOLEAN DEFAULT 0,
             pocet_faktuk_bez_chyby INTEGER DEFAULT 0,
             status_v_automatike BOOLEAN DEFAULT 0,
+            field_positions TEXT,
             last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
@@ -50,6 +47,14 @@ def init_database():
             operator_schvalil TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            ico TEXT,
+            dic TEXT,
+            ic_dph TEXT,
+            iban TEXT,
+            supplier_name TEXT,
+            field_positions TEXT,
+            variabilny_symbol TEXT DEFAULT NULL,
+            dph_rozpis TEXT DEFAULT '[]',
             FOREIGN KEY (partner_id) REFERENCES partners(id)
         )
     ''')

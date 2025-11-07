@@ -50,7 +50,7 @@
 Vymazanie do poèiatoèného stavu:
 
   cd /home/posam/faktury-app
-  python backend/db/reset_faktury_only.py
+  /home/posam/faktury-app/venv/bin/python backend/db/reset_faktury_only.py
 
   # Test oracle service
   python3 backend/services/oracle_service.py
@@ -63,3 +63,23 @@ Vymazanie do poèiatoèného stavu:
 
   # DB migrácia (u spustená)
   python3 backend/db/migrate_oracle_integration.py
+
+Status oboch services:
+  systemctl --user status faktury-backend faktury-frontend
+
+Zastavi všetko:
+  systemctl --user stop faktury-backend faktury-frontend
+
+Reštartova všetko:
+  systemctl --user restart faktury-backend faktury-frontend
+
+Logy:
+  Backend:  tail -f backend.log
+  Frontend: tail -f frontend.log
+
+Odinštalova:
+  systemctl --user stop faktury-backend faktury-frontend
+  systemctl --user disable faktury-backend faktury-frontend
+  rm ~/.config/systemd/user/faktury-*.service
+  systemctl --user daemon-reload
+

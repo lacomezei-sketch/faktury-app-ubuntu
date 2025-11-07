@@ -30,6 +30,56 @@
   background: #218838;
 }
 
+.status-filters {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 20px;
+  border-bottom: 2px solid #dee2e6;
+  padding-bottom: 0;
+}
+
+.filter-tab {
+  padding: 12px 20px;
+  background: transparent;
+  border: none;
+  border-bottom: 3px solid transparent;
+  color: #6c757d;
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.3s;
+  position: relative;
+  margin-bottom: -2px;
+}
+
+.filter-tab:hover {
+  color: #495057;
+  background: #f8f9fa;
+}
+
+.filter-tab.active {
+  color: #007bff;
+  border-bottom-color: #007bff;
+  font-weight: 600;
+}
+
+.filter-tab .count {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  background: #e9ecef;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 24px;
+  text-align: center;
+}
+
+.filter-tab.active .count {
+  background: #007bff;
+  color: white;
+}
+
 .faktury-table {
   width: 100%;
   border-collapse: collapse;
@@ -46,6 +96,31 @@
   background: #f8f9fa;
   font-weight: bold;
   color: #495057;
+}
+
+.faktury-table th.sortable {
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.2s;
+  position: relative;
+}
+
+.faktury-table th.sortable:hover {
+  background: #e9ecef;
+}
+
+.sort-icon {
+  display: inline-block;
+  margin-left: 6px;
+  color: #adb5bd;
+  font-size: 14px;
+  opacity: 0.5;
+}
+
+.sort-icon.active {
+  color: #007bff;
+  opacity: 1;
+  font-weight: bold;
 }
 
 .faktury-table tbody tr:hover {

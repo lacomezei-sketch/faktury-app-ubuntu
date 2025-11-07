@@ -20,12 +20,14 @@ from routes.faktury import register_faktury_routes
 from routes.extraction import register_extraction_routes
 from routes.export import register_export_routes
 from routes.analytics import register_analytics_routes
+from routes.settings import register_settings_routes
 
 register_partners_routes(app)
 register_faktury_routes(app)
 register_extraction_routes(app)
 register_export_routes(app)
 register_analytics_routes(app)
+register_settings_routes(app)
 
 @app.route('/health', methods=['GET'])
 def health():
